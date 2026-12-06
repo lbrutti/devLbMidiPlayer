@@ -73,3 +73,7 @@ A multitrack MIDI player app for Android that can take a MIDI file as input and 
   - build pass
   - app does not crash
   - critic_agent verifies application stability and UI alignment
+
+### Task_5_TimelineView: DAW-style arrangement view (track headers + bar ruler + clip lanes + playhead).
+- **Status:** COMPLETED
+- **Updates:** New `ui/timeline/` package. `Arrangement` (built once per file off the main thread from the tempo map / time signatures): bar + beat times, per-track clips (split on ≥1 empty bar, snapped to bar lines) with note blocks and pitch range. `TimelineView`: sticky bar ruler (bar numbers, beat ticks, loop band), horizontally/vertically scrolling lanes drawn on a cached-layer Canvas, yellow playhead, tap ruler/lane to seek, zoom out/in, auto-follow while playing, A-B loop shading, muted/non-soloed tracks greyed. `TrackHeader`: color stripe, name, instrument, M/S, mini volume + pan sliders (pan hidden in compact height). Player screen defaults to the timeline; top bar toggles Timeline ↔ Mixer list and opens practice settings (tempo, transpose, count-in, metronome, loop) in a bottom sheet; slimmer app bar in landscape; transport shows time signature. Verified on emulator: portrait/landscape, light/dark, seek, follow, mute, loop shading, view toggle. 37 unit tests pass (new ArrangementTest).
