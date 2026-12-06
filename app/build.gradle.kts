@@ -36,6 +36,25 @@ android {
     buildFeatures {
         compose = true
     }
+    // FluidSynth prebuilts (app/src/main/jniLibs) were built with NDK r27d.
+    ndkVersion = "27.3.13750724"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared" // libfluidsynth and liboboe need libc++_shared.so
+            }
+        }
+    }
+    androidResources {
+        // Read directly from the APK by FluidSynth: keep it uncompressed for fast random access.
+        noCompress += "sf2"
+    }
 }
 
 dependencies {

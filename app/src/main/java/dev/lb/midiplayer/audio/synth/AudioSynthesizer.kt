@@ -7,8 +7,15 @@ import dev.lb.midiplayer.midi.model.TrackState
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Mixes the instrument synth and the metronome into an AudioTrack.
+ *
+ * Instruments are played by [FluidSynth] (SoundFont) once [attachFluidSynth] has been called;
+ * until then, and in JVM unit tests, the simple built-in oscillator synth ([Voice]) is used.
+ */
 class AudioSynthesizer(
     val sampleRate: Int = 44100
 ) {
@@ -18,23 +25,109 @@ class AudioSynthesizer(
     private val activeVoices = CopyOnWriteArrayList<Voice>()
     private val metronomeQueue = CopyOnWriteArrayList<MetronomeClickInstance>()
 
+    @Volatile
     private var trackStates: Map<Int, TrackState> = emptyMap()
 
     private var audioTrack: AudioTrack? = null
     @Volatile
     private var isPlayingAudioTrack: Boolean = false
+    @Volatile
+    private var fadeOutRequested: Boolean = false
     private var audioThread: Thread? = null
+
+    // ---- FluidSynth routing ----
+
+    @Volatile
+    private var fluid: FluidSynth? = null
+    private val lock = Any()
+
+    /** One FluidSynth channel per (track, MIDI channel), so per-track mixer settings never collide. */
+    private val channelMap = HashMap<Long, FluidChannel>()
+
+    private class FluidChannel(val index: Int, val trackId: Int, val isDrum: Boolean) {
+        var program = -1
+        var fileVolume = 100   // CC7 as sent by the MIDI file
+        var filePan = 64       // CC10 as sent by the MIDI file
+        var sentVolume = -1
+        var sentPan = -1
+        /** Note actually sounding for each original note number (transposition may change while held). */
+        val heldNote = IntArray(128) { -1 }
+    }
+
+    val usesSoundFont: Boolean get() = fluid != null
+
+    fun attachFluidSynth(synth: FluidSynth) {
+        synchronized(lock) {
+            channelMap.clear()
+            fluid = synth
+        }
+    }
+
+    /** Forget per-song channel state (programs, controllers). Call when a new file is loaded. */
+    fun resetChannels() {
+        val f = fluid ?: return
+        synchronized(lock) {
+            f.allNotesOff()
+            for (ch in channelMap.values) {
+                f.controlChange(ch.index, CC_RESET_ALL_CONTROLLERS, 0)
+                f.pitchBend(ch.index, PITCH_BEND_CENTER)
+            }
+            channelMap.clear()
+        }
+    }
+
+    private fun isAudible(ts: TrackState?, states: Map<Int, TrackState>): Boolean {
+        val anySolo = states.values.any { it.solo }
+        return if (anySolo) ts?.solo == true else !(ts?.mute ?: false)
+    }
+
+    /** Must hold [lock]. */
+    private fun fluidChannelFor(f: FluidSynth, trackId: Int, channel: Int): FluidChannel {
+        val key = (trackId.toLong() shl 8) or channel.toLong()
+        channelMap[key]?.let { return it }
+        val ts = trackStates[trackId]
+        val isDrum = channel == 9 || ts?.isPercussion == true
+        // More than 64 (track, channel) pairs is very rare: share channels round-robin then.
+        val index = channelMap.size % f.channelCount
+        val fc = FluidChannel(index, trackId, isDrum)
+        f.controlChange(index, CC_RESET_ALL_CONTROLLERS, 0)
+        f.setDrumChannel(index, isDrum)
+        channelMap[key] = fc
+        applyMix(f, fc)
+        return fc
+    }
+
+    /** Combines the file's own volume/pan with the track mixer. Must hold [lock]. */
+    private fun applyMix(f: FluidSynth, fc: FluidChannel) {
+        val states = trackStates
+        val ts = states[fc.trackId]
+        val gain = if (isAudible(ts, states)) (ts?.volume ?: 1f) else 0f
+        val volume = (fc.fileVolume * gain).roundToInt().coerceIn(0, 127)
+        val pan = (fc.filePan + (ts?.pan ?: 0f) * 63f).roundToInt().coerceIn(0, 127)
+        if (volume != fc.sentVolume) {
+            f.controlChange(fc.index, CC_VOLUME, volume)
+            fc.sentVolume = volume
+        }
+        if (pan != fc.sentPan) {
+            f.controlChange(fc.index, CC_PAN, pan)
+            fc.sentPan = pan
+        }
+    }
 
     fun updateTrackStates(states: Map<Int, TrackState>) {
         trackStates = states
-        val anySolo = states.values.any { it.solo }
+        fluid?.let { f -> synchronized(lock) { channelMap.values.forEach { applyMix(f, it) } } }
         for (v in activeVoices) {
             val ts = states[v.trackId]
-            val audible = if (anySolo) ts?.solo == true else !(ts?.mute ?: false)
-            val vol = ts?.volume ?: 1.0f
-            val pan = ts?.pan ?: 0.0f
-            v.updateGains(vol, pan, audible)
+            v.updateGains(ts?.volume ?: 1.0f, ts?.pan ?: 0.0f, isAudible(ts, states))
         }
+    }
+
+    private fun transposed(trackId: Int, channel: Int, noteNumber: Int): Int {
+        val ts = trackStates[trackId]
+        val isPercussion = channel == 9 || ts?.isPercussion == true
+        val transpose = if (isPercussion) 0 else (ts?.pitchTranspose ?: 0)
+        return (noteNumber + transpose).coerceIn(0, 127)
     }
 
     fun noteOn(
@@ -44,46 +137,83 @@ class AudioSynthesizer(
         velocity: Int,
         program: Int = 0
     ) {
+        val effNote = transposed(trackId, channel, noteNumber)
+        val f = fluid
+        if (f != null) {
+            synchronized(lock) {
+                val fc = fluidChannelFor(f, trackId, channel)
+                if (fc.program != program) {
+                    f.programChange(fc.index, program)
+                    fc.program = program
+                }
+                val previous = fc.heldNote[noteNumber]
+                if (previous >= 0 && previous != effNote) f.noteOff(fc.index, previous)
+                fc.heldNote[noteNumber] = effNote
+                f.noteOn(fc.index, effNote, velocity.coerceIn(1, 127))
+            }
+            return
+        }
+
         val ts = trackStates[trackId]
         val isPercussion = (channel == 9) || (ts?.isPercussion == true)
-        val transpose = if (isPercussion) 0 else (ts?.pitchTranspose ?: 0)
-        val effNote = (noteNumber + transpose).coerceIn(0, 127)
+        val audible = isAudible(ts, trackStates)
 
-        val anySolo = trackStates.values.any { it.solo }
-        val audible = if (anySolo) ts?.solo == true else !(ts?.mute ?: false)
-
-        val trackVol = ts?.volume ?: 1.0f
-        val trackPan = ts?.pan ?: 0.0f
-
-        val effVol = (velocity / 127.0f) * trackVol
-        val panNorm = trackPan.coerceIn(-1.0f, 1.0f)
+        val effVol = (velocity / 127.0f) * (ts?.volume ?: 1.0f)
+        val panNorm = (ts?.pan ?: 0.0f).coerceIn(-1.0f, 1.0f)
         val lPan = cos((panNorm + 1.0f) * PI / 4.0).toFloat()
         val rPan = sin((panNorm + 1.0f) * PI / 4.0).toFloat()
 
-        val leftGain = if (audible) effVol * lPan else 0.0f
-        val rightGain = if (audible) effVol * rPan else 0.0f
-
-        val voice = Voice(
-            trackId = trackId,
-            channel = channel,
-            noteNumber = noteNumber,
-            effectiveNoteNumber = effNote,
-            velocity = velocity,
-            isPercussion = isPercussion,
-            program = program,
-            leftGain = leftGain,
-            rightGain = rightGain,
-            sampleRate = sampleRate
+        activeVoices.add(
+            Voice(
+                trackId = trackId,
+                channel = channel,
+                noteNumber = noteNumber,
+                effectiveNoteNumber = effNote,
+                velocity = velocity,
+                isPercussion = isPercussion,
+                program = program,
+                leftGain = if (audible) effVol * lPan else 0.0f,
+                rightGain = if (audible) effVol * rPan else 0.0f,
+                sampleRate = sampleRate
+            )
         )
-        activeVoices.add(voice)
     }
 
     fun noteOff(trackId: Int, channel: Int, noteNumber: Int) {
+        val f = fluid
+        if (f != null) {
+            synchronized(lock) {
+                val fc = fluidChannelFor(f, trackId, channel)
+                val sounding = fc.heldNote[noteNumber]
+                f.noteOff(fc.index, if (sounding >= 0) sounding else transposed(trackId, channel, noteNumber))
+                fc.heldNote[noteNumber] = -1
+            }
+        }
         for (v in activeVoices) {
             if (v.trackId == trackId && v.channel == channel && v.noteNumber == noteNumber) {
                 v.isReleased = true
             }
         }
+    }
+
+    /** MIDI controller from the file. Volume and pan are combined with the track mixer. */
+    fun controlChange(trackId: Int, channel: Int, controller: Int, value: Int) {
+        val f = fluid ?: return
+        synchronized(lock) {
+            val fc = fluidChannelFor(f, trackId, channel)
+            when (controller) {
+                CC_VOLUME -> { fc.fileVolume = value; applyMix(f, fc) }
+                CC_PAN -> { fc.filePan = value; applyMix(f, fc) }
+                // Bank select would leave the GM bank (and drum kits use bank 128): ignore it.
+                CC_BANK_SELECT_MSB, CC_BANK_SELECT_LSB -> Unit
+                else -> f.controlChange(fc.index, controller, value)
+            }
+        }
+    }
+
+    fun pitchBend(trackId: Int, channel: Int, value: Int) {
+        val f = fluid ?: return
+        synchronized(lock) { f.pitchBend(fluidChannelFor(f, trackId, channel).index, value) }
     }
 
     fun triggerMetronome(isDownbeat: Boolean) {
@@ -94,6 +224,12 @@ class AudioSynthesizer(
     }
 
     fun allNotesOff() {
+        fluid?.let { f ->
+            synchronized(lock) {
+                f.allNotesOff()
+                channelMap.values.forEach { it.heldNote.fill(-1) }
+            }
+        }
         activeVoices.clear()
         metronomeQueue.clear()
     }
@@ -103,9 +239,10 @@ class AudioSynthesizer(
      * @param buffer Interleaved stereo float buffer (L, R, L, R...). Size must be numFrames * 2.
      */
     fun renderStereoBlock(buffer: FloatArray, numFrames: Int) {
-        buffer.fill(0.0f)
+        val f = fluid
+        if (f != null) f.render(buffer, numFrames) else buffer.fill(0.0f)
 
-        // 1. Render active voices
+        // 1. Built-in voices (only used without FluidSynth)
         val iterator = activeVoices.iterator()
         while (iterator.hasNext()) {
             val v = iterator.next()
@@ -143,7 +280,7 @@ class AudioSynthesizer(
         }
 
         // 3. Clamp output to [-1.0, 1.0]
-        for (i in buffer.indices) {
+        for (i in 0 until numFrames * 2) {
             buffer[i] = buffer[i].coerceIn(-1.0f, 1.0f)
         }
     }
@@ -161,7 +298,8 @@ class AudioSynthesizer(
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val bufferSize = (minBufferSize * 2).coerceAtLeast(2048)
+            // At least ~100 ms (16-bit stereo = 4 bytes/frame) so a slow render block can't cause a dropout.
+            val bufferSize = maxOf(minBufferSize * 2, sampleRate / 10 * 4)
 
             audioTrack = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -182,6 +320,7 @@ class AudioSynthesizer(
                 .build()
 
             audioTrack?.play()
+            fadeOutRequested = false
             isPlayingAudioTrack = true
 
             audioThread = Thread {
@@ -191,10 +330,14 @@ class AudioSynthesizer(
 
                 while (isPlayingAudioTrack) {
                     renderStereoBlock(floatBuf, frameSize)
+                    val fadeOut = fadeOutRequested
                     for (i in floatBuf.indices) {
-                        pcm16Buf[i] = (floatBuf[i] * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
+                        // On stop, ramp the last block to silence instead of cutting the sound off mid-wave.
+                        val gain = if (fadeOut) 1f - (i / 2).toFloat() / frameSize else 1f
+                        pcm16Buf[i] = (floatBuf[i] * gain * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
                     }
                     audioTrack?.write(pcm16Buf, 0, pcm16Buf.size)
+                    if (fadeOut) break
                 }
             }.apply {
                 priority = Thread.MAX_PRIORITY
@@ -207,6 +350,8 @@ class AudioSynthesizer(
 
     @Synchronized
     fun stopAudioTrack() {
+        fadeOutRequested = true
+        audioThread?.join(500)
         isPlayingAudioTrack = false
         audioThread?.join(500)
         audioThread = null
@@ -222,7 +367,24 @@ class AudioSynthesizer(
         audioTrack = null
     }
 
+    /** Stops audio and frees the native synth. */
+    fun release() {
+        stopAudioTrack()
+        val f = fluid
+        fluid = null
+        f?.close()
+    }
+
     private class MetronomeClickInstance(val samples: FloatArray) {
         var position: Int = 0
+    }
+
+    private companion object {
+        const val CC_BANK_SELECT_MSB = 0
+        const val CC_BANK_SELECT_LSB = 32
+        const val CC_VOLUME = 7
+        const val CC_PAN = 10
+        const val CC_RESET_ALL_CONTROLLERS = 121
+        const val PITCH_BEND_CENTER = 8192
     }
 }

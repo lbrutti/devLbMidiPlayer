@@ -71,6 +71,7 @@ class MidiPlayerEngine(
             )
         }
         _trackStates.value = initialTrackStates
+        synthesizer.resetChannels()
         synthesizer.updateTrackStates(initialTrackStates)
 
         val allEvents = mutableListOf<MidiEvent>()
@@ -212,6 +213,7 @@ class MidiPlayerEngine(
             var currentUs = _currentPositionMs.value * 1000L
             var eventIdx = firstEventIndexAtOrAfter(currentUs)
             var programMap = programsAt(file, currentUs)
+            restoreControllers(currentUs)
             var nextBeatUs = firstBeatAtOrAfter(currentUs, file)
 
             val stepUs = 10_000L // 10 ms resolution
@@ -224,6 +226,7 @@ class MidiPlayerEngine(
                     currentUs = loop.startMs * 1000L
                     eventIdx = firstEventIndexAtOrAfter(currentUs)
                     programMap = programsAt(file, currentUs)
+                    restoreControllers(currentUs)
                     nextBeatUs = firstBeatAtOrAfter(currentUs, file)
                 } else if (currentUs > totalUs) {
                     stop()
@@ -248,6 +251,12 @@ class MidiPlayerEngine(
                         }
                         is MidiEvent.ProgramChange -> {
                             programMap[event.trackId to event.channel] = event.program
+                        }
+                        is MidiEvent.ControlChange -> {
+                            synthesizer.controlChange(event.trackId, event.channel, event.controller, event.value)
+                        }
+                        is MidiEvent.PitchBend -> {
+                            synthesizer.pitchBend(event.trackId, event.channel, event.value)
                         }
                         else -> {}
                     }
@@ -340,6 +349,25 @@ class MidiPlayerEngine(
             if (event is MidiEvent.ProgramChange) programs[event.trackId to event.channel] = event.program
         }
         return programs
+    }
+
+    /**
+     * Re-sends the latest controller values and pitch bend set before [timeUs], so starting mid-song
+     * (seek, loop wrap) sounds the same as playing through: e.g. volume, pan or a held sustain pedal.
+     */
+    private fun restoreControllers(timeUs: Long) {
+        val controllers = LinkedHashMap<Triple<Int, Int, Int>, Int>()
+        val bends = LinkedHashMap<Pair<Int, Int>, Int>()
+        for (event in sortedEvents) {
+            if (event.timeUs >= timeUs) break
+            when (event) {
+                is MidiEvent.ControlChange -> controllers[Triple(event.trackId, event.channel, event.controller)] = event.value
+                is MidiEvent.PitchBend -> bends[event.trackId to event.channel] = event.value
+                else -> {}
+            }
+        }
+        for ((key, value) in controllers) synthesizer.controlChange(key.first, key.second, key.third, value)
+        for ((key, value) in bends) synthesizer.pitchBend(key.first, key.second, value)
     }
 
     private fun isBeatDownbeat(beatTimeUs: Long, file: MidiFile): Boolean {

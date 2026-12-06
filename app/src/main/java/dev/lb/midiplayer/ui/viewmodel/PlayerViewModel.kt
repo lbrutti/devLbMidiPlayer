@@ -1,6 +1,7 @@
 package dev.lb.midiplayer.ui.viewmodel
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import dev.lb.midiplayer.audio.player.LoopRegion
 import dev.lb.midiplayer.audio.player.MidiPlayerEngine
 import dev.lb.midiplayer.audio.player.PlaybackState
+import dev.lb.midiplayer.audio.synth.FluidSynth
 import dev.lb.midiplayer.data.MidiRepository
 import dev.lb.midiplayer.data.SoundFontRepository
 import dev.lb.midiplayer.midi.model.GmInstruments
@@ -216,8 +218,18 @@ class PlayerViewModel(
         _errorMessage.value = null
     }
 
+    /** Loads FluidSynth with the bundled SoundFont in the background; until then the built-in synth plays. */
+    fun loadSoundFont(assets: AssetManager) {
+        if (engine.synthesizer.usesSoundFont) return
+        viewModelScope.launch(Dispatchers.IO) {
+            FluidSynth.createWithBundledSoundFont(assets, engine.synthesizer.sampleRate)
+                ?.let { engine.synthesizer.attachFluidSynth(it) }
+        }
+    }
+
     override fun onCleared() {
         engine.stop()
+        engine.synthesizer.release()
         super.onCleared()
     }
 
@@ -230,7 +242,7 @@ class PlayerViewModel(
                     return PlayerViewModel(
                         midiRepository = MidiRepository(appContext),
                         soundFontRepository = SoundFontRepository(appContext)
-                    ) as T
+                    ).apply { loadSoundFont(appContext.assets) } as T
                 }
             }
     }
