@@ -43,7 +43,7 @@ class FluidSynth private constructor(private var handle: Long) {
     companion object {
         private const val TAG = "FluidSynth"
         const val CHANNELS = 64
-        const val BUNDLED_SOUNDFONT = "asset://soundfonts/GeneralUser-GS.sf2"
+        const val BUNDLED_SOUNDFONT = "asset://soundfonts/GeneralUser-GS.sf3"
 
         /** False on the JVM (unit tests) or if the native libraries are missing for this ABI. */
         val isAvailable: Boolean by lazy {
