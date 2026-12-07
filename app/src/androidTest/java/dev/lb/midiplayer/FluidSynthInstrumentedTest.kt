@@ -2,9 +2,11 @@ package dev.lb.midiplayer
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.lb.midiplayer.audio.synth.AudioSynthesizer
 import dev.lb.midiplayer.audio.synth.FluidSynth
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,5 +69,39 @@ class FluidSynthInstrumentedTest {
         synth.allNotesOff()
         render(sampleRate * 3)
         assertTrue(render(1024).peak() < 0.01f)
+    }
+
+    /** XG notes 25/26 (brush tap/swirl, as written by JJazzLab) have no sample in GeneralUser GS's Brush kit. */
+    @Test
+    fun gsBrushKitHasNoSoundOnXgBrushKeys() {
+        synth.setDrumChannel(3, true)
+        synth.programChange(3, 40)
+        synth.noteOn(3, 25, 110)
+        synth.noteOn(3, 26, 110)
+        assertFalse(render(sampleRate / 4).peak() > 0.001f)
+    }
+
+    /** Every drum note of assets/ii-v-i.mid (JJazzLab, XG Brush kit = bank MSB 127, program 40) must sound. */
+    @Test
+    fun jjazzLabXgBrushKitNotesAllSound() {
+        val audio = AudioSynthesizer(sampleRate).apply { attachFluidSynth(synth) }
+        val buffer = FloatArray(sampleRate / 4 * 2)
+        fun hit(trackId: Int, channel: Int, note: Int): Float {
+            audio.noteOn(trackId, channel, note, 100, program = 40)
+            audio.renderStereoBlock(buffer, sampleRate / 4)
+            audio.noteOff(trackId, channel, note)
+            audio.allNotesOff()
+            audio.renderStereoBlock(FloatArray(sampleRate * 2 * 2), sampleRate * 2) // let it ring out
+            return buffer.peak()
+        }
+        // Rhythm track on channel 10 and the user phrase on channel 1 both select the XG drum bank.
+        audio.controlChange(1, 9, 0, 127)
+        audio.controlChange(6, 0, 0, 127)
+        for (note in listOf(25, 26, 27, 28, 36, 44, 51, 59)) {
+            assertTrue("ch10 note $note silent", hit(1, 9, note) > 0.005f)
+        }
+        for (note in listOf(33, 35, 36)) {
+            assertTrue("ch1 note $note silent", hit(6, 0, note) > 0.005f)
+        }
     }
 }

@@ -12,6 +12,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.pow
 
+/** Bank select MSB from which a channel plays a drum kit (GM2 120, XG 126/127). */
+private const val DRUM_BANK_MSB_MIN = 120
+
 class MidiParser {
 
     fun parse(bytes: ByteArray): MidiFile {
@@ -63,11 +66,17 @@ class MidiParser {
         val rawTempoEvents = mutableListOf<RawTempo>()
         val rawTimeSigEvents = mutableListOf<RawTimeSig>()
 
+        // Drum channels: channel 10, plus channels switched to a drum bank (bank select MSB >= 120,
+        // e.g. XG drum kits with MSB 127 as written by JJazzLab), on any track.
+        val drumChannels = mutableSetOf(9)
+
         for (trackEvents in rawTracksEvents) {
             for (re in trackEvents) {
                 when (re) {
                     is RawTempo -> rawTempoEvents.add(re)
                     is RawTimeSig -> rawTimeSigEvents.add(re)
+                    is RawControlChange ->
+                        if (re.controller == 0 && re.value >= DRUM_BANK_MSB_MIN) drumChannels.add(re.channel)
                     else -> {}
                 }
             }
@@ -130,13 +139,13 @@ class MidiParser {
                         } else {
                             // Velocity 0 is Note Off
                             midiEvents.add(MidiEvent.NoteOff(tick, timeUs, trackIdx, re.channel, re.noteNumber, 0))
-                            closeNote(openNotes, trackIdx, re.channel, re.noteNumber, tick, timeUs, notes)
+                            closeNote(openNotes, trackIdx, re.channel, re.noteNumber, tick, timeUs, notes, re.channel in drumChannels)
                         }
                     }
                     is RawNoteOff -> {
                         channelsUsed.add(re.channel)
                         midiEvents.add(MidiEvent.NoteOff(tick, timeUs, trackIdx, re.channel, re.noteNumber, re.velocity))
-                        closeNote(openNotes, trackIdx, re.channel, re.noteNumber, tick, timeUs, notes)
+                        closeNote(openNotes, trackIdx, re.channel, re.noteNumber, tick, timeUs, notes, re.channel in drumChannels)
                     }
                     is RawProgramChange -> {
                         channelsUsed.add(re.channel)
@@ -186,13 +195,13 @@ class MidiParser {
                             endTick = maxTick,
                             startTimeUs = open.timeUs,
                             durationUs = durationUs,
-                            isPercussion = (channel == 9)
+                            isPercussion = channel in drumChannels
                         )
                     )
                 }
             }
 
-            val isPercussionTrack = channelsUsed.contains(9)
+            val isPercussionTrack = channelsUsed.any { it in drumChannels }
             parsedTracks.add(
                 MidiTrack(
                     id = trackIdx,
@@ -226,7 +235,8 @@ class MidiParser {
         noteNumber: Int,
         endTick: Long,
         endTimeUs: Long,
-        outNotes: MutableList<MidiNote>
+        outNotes: MutableList<MidiNote>,
+        isPercussion: Boolean
     ) {
         val list = openNotes[channel to noteNumber] ?: return
         if (list.isNotEmpty()) {
@@ -243,7 +253,7 @@ class MidiParser {
                     endTick = endTick,
                     startTimeUs = open.timeUs,
                     durationUs = durationUs,
-                    isPercussion = (channel == 9)
+                    isPercussion = isPercussion
                 )
             )
         }

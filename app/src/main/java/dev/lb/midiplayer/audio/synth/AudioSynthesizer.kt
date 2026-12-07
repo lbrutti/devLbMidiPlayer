@@ -44,7 +44,12 @@ class AudioSynthesizer(
     /** One FluidSynth channel per (track, MIDI channel), so per-track mixer settings never collide. */
     private val channelMap = HashMap<Long, FluidChannel>()
 
-    private class FluidChannel(val index: Int, val trackId: Int, val isDrum: Boolean) {
+    private class FluidChannel(val index: Int, val trackId: Int, val midiChannel: Int) {
+        /** Bank select MSB from the file: >= 120 switches to drums, like JJazzLab's FluidSynth setup. */
+        var bankMsb = -1
+        var isDrum = midiChannel == 9
+        /** XG drum kit (bank MSB 127): its notes use the XG key map and are converted to GS. */
+        val isXgDrumKit get() = isDrum && bankMsb == DrumKeyMap.XG_DRUM_BANK_MSB
         var program = -1
         var fileVolume = 100   // CC7 as sent by the MIDI file
         var filePan = 64       // CC10 as sent by the MIDI file
@@ -85,13 +90,11 @@ class AudioSynthesizer(
     private fun fluidChannelFor(f: FluidSynth, trackId: Int, channel: Int): FluidChannel {
         val key = (trackId.toLong() shl 8) or channel.toLong()
         channelMap[key]?.let { return it }
-        val ts = trackStates[trackId]
-        val isDrum = channel == 9 || ts?.isPercussion == true
         // More than 64 (track, channel) pairs is very rare: share channels round-robin then.
         val index = channelMap.size % f.channelCount
-        val fc = FluidChannel(index, trackId, isDrum)
+        val fc = FluidChannel(index, trackId, channel)
         f.controlChange(index, CC_RESET_ALL_CONTROLLERS, 0)
-        f.setDrumChannel(index, isDrum)
+        f.setDrumChannel(index, fc.isDrum)
         channelMap[key] = fc
         applyMix(f, fc)
         return fc
@@ -130,6 +133,26 @@ class AudioSynthesizer(
         return (noteNumber + transpose).coerceIn(0, 127)
     }
 
+    /** Note to send to FluidSynth: drums are never transposed, XG drum keys are mapped to GS. */
+    private fun fluidNote(fc: FluidChannel, noteNumber: Int): Int = when {
+        fc.isXgDrumKit -> DrumKeyMap.xgToGs(noteNumber)
+        fc.isDrum -> noteNumber
+        else -> (noteNumber + (trackStates[fc.trackId]?.pitchTranspose ?: 0)).coerceIn(0, 127)
+    }
+
+    /** Must hold [lock]. */
+    private fun selectBank(f: FluidSynth, fc: FluidChannel, msb: Int) {
+        fc.bankMsb = msb
+        val drum = DrumKeyMap.isDrumBank(msb) || fc.midiChannel == 9
+        if (drum != fc.isDrum) {
+            f.controlChange(fc.index, CC_ALL_NOTES_OFF, 0)
+            fc.heldNote.fill(-1)
+            fc.isDrum = drum
+            f.setDrumChannel(fc.index, drum)
+            fc.program = -1 // re-send the program so it picks the kit (bank 128) or the instrument
+        }
+    }
+
     fun noteOn(
         trackId: Int,
         channel: Int,
@@ -137,11 +160,11 @@ class AudioSynthesizer(
         velocity: Int,
         program: Int = 0
     ) {
-        val effNote = transposed(trackId, channel, noteNumber)
         val f = fluid
         if (f != null) {
             synchronized(lock) {
                 val fc = fluidChannelFor(f, trackId, channel)
+                val effNote = fluidNote(fc, noteNumber)
                 if (fc.program != program) {
                     f.programChange(fc.index, program)
                     fc.program = program
@@ -154,6 +177,7 @@ class AudioSynthesizer(
             return
         }
 
+        val effNote = transposed(trackId, channel, noteNumber)
         val ts = trackStates[trackId]
         val isPercussion = (channel == 9) || (ts?.isPercussion == true)
         val audible = isAudible(ts, trackStates)
@@ -185,7 +209,7 @@ class AudioSynthesizer(
             synchronized(lock) {
                 val fc = fluidChannelFor(f, trackId, channel)
                 val sounding = fc.heldNote[noteNumber]
-                f.noteOff(fc.index, if (sounding >= 0) sounding else transposed(trackId, channel, noteNumber))
+                f.noteOff(fc.index, if (sounding >= 0) sounding else fluidNote(fc, noteNumber))
                 fc.heldNote[noteNumber] = -1
             }
         }
@@ -204,8 +228,10 @@ class AudioSynthesizer(
             when (controller) {
                 CC_VOLUME -> { fc.fileVolume = value; applyMix(f, fc) }
                 CC_PAN -> { fc.filePan = value; applyMix(f, fc) }
-                // Bank select would leave the GM bank (and drum kits use bank 128): ignore it.
-                CC_BANK_SELECT_MSB, CC_BANK_SELECT_LSB -> Unit
+                // Like JJazzLab: MSB >= 120 means drums (SoundFont bank 128), otherwise melodic.
+                // Melodic bank variations differ between SoundFonts, so instruments stay in the GM bank.
+                CC_BANK_SELECT_MSB -> selectBank(f, fc, value)
+                CC_BANK_SELECT_LSB -> Unit
                 else -> f.controlChange(fc.index, controller, value)
             }
         }
@@ -385,6 +411,7 @@ class AudioSynthesizer(
         const val CC_VOLUME = 7
         const val CC_PAN = 10
         const val CC_RESET_ALL_CONTROLLERS = 121
+        const val CC_ALL_NOTES_OFF = 123
         const val PITCH_BEND_CENTER = 8192
     }
 }
