@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -125,6 +126,14 @@ class PlayerViewModel(
         .map { file -> file?.let(::buildArrangement) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** State of the full-screen chord changes view; only emits when what it shows changes. */
+    val chordView: StateFlow<ChordViewState> = combine(engine.midiFile, engine.currentPositionMs, engine.loop) { file, pos, loop ->
+        ChordViewState.at(file, pos, loop)
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChordViewState())
 
     fun loadMidiUri(uri: Uri, titleName: String? = null) {
         _errorMessage.value = null

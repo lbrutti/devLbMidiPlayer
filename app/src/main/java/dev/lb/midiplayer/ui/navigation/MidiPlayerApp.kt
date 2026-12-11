@@ -25,6 +25,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import dev.lb.midiplayer.ui.screens.ChordsScreen
 import dev.lb.midiplayer.ui.screens.LibraryScreen
 import dev.lb.midiplayer.ui.screens.PlayerScreen
 import dev.lb.midiplayer.ui.viewmodel.PlayerViewModel
@@ -35,6 +36,10 @@ data object LibraryKey : NavKey
 
 @Serializable
 data object PlayerKey : NavKey
+
+/** Full-screen chord changes; no list-detail metadata, so it always takes the whole window. */
+@Serializable
+data object ChordsKey : NavKey
 
 /**
  * App root: Navigation 3 back stack rendered through a list-detail scene strategy.
@@ -73,6 +78,14 @@ fun MidiPlayerApp(viewModel: PlayerViewModel) {
             }
             entry<PlayerKey>(metadata = ListDetailSceneStrategy.detailPane()) {
                 PlayerScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
+                    onOpenChords = { if (backStack.lastOrNull() != ChordsKey) backStack.add(ChordsKey) }
+                )
+            }
+            entry<ChordsKey> {
+                ChordsScreen(
                     uiState = uiState,
                     viewModel = viewModel,
                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) }

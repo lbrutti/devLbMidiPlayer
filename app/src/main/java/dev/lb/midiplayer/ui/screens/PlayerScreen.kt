@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Piano
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Stop
@@ -84,6 +85,7 @@ fun PlayerScreen(
     uiState: MidiPlayerUiState,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onOpenChords: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val arrangement by viewModel.arrangement.collectAsStateWithLifecycle()
@@ -111,6 +113,9 @@ fun PlayerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenChords, enabled = uiState.durationMs > 0) {
+                        Icon(Icons.Filled.Piano, contentDescription = "Chord changes")
+                    }
                     if (showTimeline) {
                         IconButton(onClick = { showPracticeSheet = true }) {
                             Icon(Icons.Filled.Tune, contentDescription = "Practice settings")

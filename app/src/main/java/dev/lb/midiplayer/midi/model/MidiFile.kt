@@ -20,6 +20,9 @@ data class MidiFile(
     /** Bars and beats of the song, computed once on first use. */
     val barGrid: BarGrid by lazy { BarGrid.from(this) }
 
+    /** Chord symbols embedded in the file (e.g. JJazzLab markers), computed once on first use. */
+    val chordChanges: List<ChordChange> by lazy { ChordSymbols.extract(this) }
+
     /** Converts a tick to milliseconds using the tempo map. */
     fun tickToMs(tick: Long): Long {
         val tempo = tempoEvents.lastOrNull { it.tick <= tick }
