@@ -230,10 +230,9 @@ class MidiPlayerEngine(
 
         playbackJob = scope.launch {
             if (_playbackState.value == PlaybackState.PRE_COUNTING) {
-                val initialBpm = file.initialBpm * _tempoFactor.value
-                val ts = file.initialTimeSignature
-                val beatsPerSec = initialBpm / 60.0
-                val beatIntervalMs = (1000.0 / beatsPerSec * (4.0 / ts.denominator)).toLong().coerceAtLeast(100L)
+                // Count in at the tempo and beat unit in effect where playback starts (e.g. the loop start).
+                val beatIntervalMs = (file.barGrid.beatLengthAt(_currentPositionMs.value) / _tempoFactor.value)
+                    .toLong().coerceAtLeast(100L)
 
                 for (beatIndex in 0 until countIn) {
                     if (_playbackState.value != PlaybackState.PRE_COUNTING) break
@@ -253,7 +252,8 @@ class MidiPlayerEngine(
             var eventIdx = firstEventIndexAtOrAfter(currentUs)
             var programMap = programsAt(file, currentUs)
             restoreControllers(currentUs)
-            var nextBeatUs = firstBeatAtOrAfter(currentUs, file)
+            val beats = file.barGrid.beats
+            var nextBeat = file.barGrid.firstBeatIndexAtOrAfter(currentUs / 1000L)
 
             val stepUs = 10_000L // 10 ms resolution
 
@@ -266,7 +266,7 @@ class MidiPlayerEngine(
                     eventIdx = firstEventIndexAtOrAfter(currentUs)
                     programMap = programsAt(file, currentUs)
                     restoreControllers(currentUs)
-                    nextBeatUs = firstBeatAtOrAfter(currentUs, file)
+                    nextBeat = file.barGrid.firstBeatIndexAtOrAfter(currentUs / 1000L)
                 } else if (currentUs > totalUs) {
                     stop()
                     break
@@ -303,9 +303,9 @@ class MidiPlayerEngine(
                 }
 
                 // Metronome click
-                if (currentUs >= nextBeatUs) {
-                    synthesizer.triggerMetronome(isBeatDownbeat(nextBeatUs, file))
-                    nextBeatUs = firstBeatAtOrAfter(nextBeatUs + 1, file)
+                if (nextBeat < beats.size && currentUs >= beats[nextBeat].timeMs * 1000L) {
+                    synthesizer.triggerMetronome(beats[nextBeat].downbeat)
+                    nextBeat++
                 }
 
                 _currentPositionMs.value = currentUs / 1000L
@@ -361,17 +361,6 @@ class MidiPlayerEngine(
         synthesizer.updateTrackStates(current)
     }
 
-    private fun beatLengthUs(file: MidiFile): Long {
-        val ts = file.initialTimeSignature
-        return (60_000_000.0 / file.initialBpm * (4.0 / ts.denominator)).toLong().coerceAtLeast(100_000L)
-    }
-
-    /** Time of the first beat at or after [timeUs] (so playback from 0 clicks on beat 1). */
-    private fun firstBeatAtOrAfter(timeUs: Long, file: MidiFile): Long {
-        val beatUs = beatLengthUs(file)
-        return ((timeUs + beatUs - 1) / beatUs) * beatUs
-    }
-
     private fun firstEventIndexAtOrAfter(timeUs: Long): Int {
         val idx = sortedEvents.indexOfFirst { it.timeUs >= timeUs }
         return if (idx < 0) sortedEvents.size else idx
@@ -407,11 +396,6 @@ class MidiPlayerEngine(
         }
         for ((key, value) in controllers) synthesizer.controlChange(key.first, key.second, key.third, value)
         for ((key, value) in bends) synthesizer.pitchBend(key.first, key.second, value)
-    }
-
-    private fun isBeatDownbeat(beatTimeUs: Long, file: MidiFile): Boolean {
-        val beatIndex = beatTimeUs / beatLengthUs(file)
-        return (beatIndex % file.initialTimeSignature.numerator) == 0L
     }
 
     companion object {

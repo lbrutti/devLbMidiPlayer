@@ -61,6 +61,29 @@ class BarGridTest {
     }
 
     @Test
+    fun metronomeBeatsFollowTimeSignatureAndTempoChanges() {
+        // Bars 1-2 in 4/4 at 120 BPM (0-4000 ms), then 3/4 at 240 BPM (beat = 250 ms) to 5500 ms.
+        val change = 2L * 4 * ppq
+        val grid = file(
+            durationMs = 5500,
+            tempos = listOf(TempoEvent(0, 0, 500_000, 120.0), TempoEvent(change, 4_000_000, 250_000, 240.0)),
+            sigs = listOf(TimeSignatureEvent(0, 0, 4, 4), TimeSignatureEvent(change, 4_000_000, 3, 4)),
+        ).barGrid
+        val clicks = grid.beats.filter { it.timeMs >= 3000 }
+        assertEquals(listOf(3000L, 3500L, 4000L, 4250L, 4500L, 4750L, 5000L, 5250L), clicks.map { it.timeMs })
+        assertEquals(listOf(false, false, true, false, false, true, false, false), clicks.map { it.downbeat })
+
+        assertEquals(grid.beats.indexOfFirst { it.timeMs == 4000L }, grid.firstBeatIndexAtOrAfter(4000))
+        assertEquals(grid.beats.indexOfFirst { it.timeMs == 4250L }, grid.firstBeatIndexAtOrAfter(4001))
+        assertEquals(grid.beats.size, grid.firstBeatIndexAtOrAfter(9999))
+
+        // The count-in uses the beat length where playback starts.
+        assertEquals(500L, grid.beatLengthAt(3200))
+        assertEquals(250L, grid.beatLengthAt(4000))
+        assertEquals(250L, grid.beatLengthAt(5400))
+    }
+
+    @Test
     fun stepsLandOnLinesAndCountAnOffBeatTimeAsItsBeat() {
         val grid = file(durationMs = 8000).barGrid
         assertEquals(3000L, grid.stepBeats(2500, 1))

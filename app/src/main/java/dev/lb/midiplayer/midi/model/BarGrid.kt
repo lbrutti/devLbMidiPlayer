@@ -9,6 +9,9 @@ data class BarBeat(val bar: Int, val beat: Int = 1) : Comparable<BarBeat> {
 /** Where a time falls on the grid: the beat it is in, and whether it sits exactly on that beat. */
 data class GridPosition(val barBeat: BarBeat, val onBeat: Boolean)
 
+/** A metronome beat: its start time and whether it is the first beat of a bar. */
+data class Beat(val timeMs: Long, val downbeat: Boolean)
+
 /** A bar: 1-based [number], start time, and the start times of its beats (including the first). */
 data class Bar(
     val number: Int,
@@ -29,6 +32,25 @@ class BarGrid(
     val nextBarStartMs: Long,
     val durationMs: Long,
 ) {
+    /** Every beat of every bar, in order (the last bar's beats may run past the song end). */
+    val beats: List<Beat> =
+        bars.flatMap { bar -> bar.beatStartsMs.mapIndexed { i, t -> Beat(t, downbeat = i == 0) } }
+
+    /** Index into [beats] of the first beat at or after [timeMs]; [beats].size if there is none. */
+    fun firstBeatIndexAtOrAfter(timeMs: Long): Int {
+        val found = beats.binarySearchBy(timeMs) { it.timeMs }
+        return if (found >= 0) found else -found - 1
+    }
+
+    /** Song-time length of the beat [timeMs] falls in (from the tempo map, ignoring the tempo factor). */
+    fun beatLengthAt(timeMs: Long): Long {
+        val next = firstBeatIndexAtOrAfter(timeMs + 1)
+        if (beats.isEmpty()) return DEFAULT_BEAT_MS
+        if (next == 0) return beats[0].timeMs.takeIf { it > 0 } ?: DEFAULT_BEAT_MS
+        val end = if (next < beats.size) beats[next].timeMs else nextBarStartMs
+        return (end - beats[next - 1].timeMs).takeIf { it > 0 } ?: DEFAULT_BEAT_MS
+    }
+
     /** Beat starts inside the song, then the song end: the positions beat steps land on. */
     private val beatStops: List<Long> =
         (bars.flatMap { it.beatStartsMs }.filter { it < durationMs } + durationMs).distinct()
@@ -77,6 +99,7 @@ class BarGrid(
 
     companion object {
         private const val MAX_BARS = 5_000
+        private const val DEFAULT_BEAT_MS = 500L
 
         fun from(file: MidiFile): BarGrid {
             val durationMs = file.totalDurationMs
