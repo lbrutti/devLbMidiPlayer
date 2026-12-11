@@ -59,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lb.midiplayer.audio.player.PlaybackState
 import dev.lb.midiplayer.ui.components.LabeledSlider
+import dev.lb.midiplayer.ui.components.LoopPointStepper
+import dev.lb.midiplayer.ui.components.formatBarBeat
 import dev.lb.midiplayer.ui.components.SemitoneStepper
 import dev.lb.midiplayer.ui.components.TrackMixerItem
 import dev.lb.midiplayer.ui.components.formatTime
@@ -230,7 +232,7 @@ private fun TransportBar(uiState: MidiPlayerUiState, viewModel: PlayerViewModel)
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    " ${formatTime(uiState.loopStartMs)}–${formatTime(uiState.loopEndMs)}",
+                    " ${formatBarBeat(uiState.loopStart)}–${formatBarBeat(uiState.loopEnd)}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -391,17 +393,26 @@ private fun LoopCard(uiState: MidiPlayerUiState, viewModel: PlayerViewModel) {
                 valueRange = 0f..duration,
                 enabled = uiState.durationMs > 0
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("A ${formatTime(uiState.loopStartMs)}", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${formatTime(uiState.loopEndMs - uiState.loopStartMs)} long",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.weight(1f))
-                Text("B ${formatTime(uiState.loopEndMs)}", style = MaterialTheme.typography.labelLarge)
-            }
+            LoopPointStepper(
+                label = "A",
+                position = uiState.loopStart,
+                timeMs = uiState.loopStartMs,
+                onNudge = { bars, beats -> viewModel.nudgeLoopStart(bars, beats) },
+                enabled = uiState.durationMs > 0
+            )
+            LoopPointStepper(
+                label = "B",
+                position = uiState.loopEnd,
+                timeMs = uiState.loopEndMs,
+                onNudge = { bars, beats -> viewModel.nudgeLoopEnd(bars, beats) },
+                enabled = uiState.durationMs > 0
+            )
+            Text(
+                "${formatTime(uiState.loopEndMs - uiState.loopStartMs)} long",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = viewModel::setLoopStartAtCurrent,

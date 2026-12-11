@@ -1,7 +1,7 @@
 package dev.lb.midiplayer.ui.timeline
 
 import dev.lb.midiplayer.midi.model.MidiFile
-import dev.lb.midiplayer.midi.model.TimeSignatureEvent
+import dev.lb.midiplayer.midi.model.Bar
 
 /**
  * Static layout data for the timeline view, derived once per loaded file.
@@ -9,15 +9,8 @@ import dev.lb.midiplayer.midi.model.TimeSignatureEvent
  */
 data class Arrangement(
     val durationMs: Long,
-    val bars: List<BarMarker>,
+    val bars: List<Bar>,
     val tracks: List<ArrangementTrack>,
-)
-
-/** A bar line: 1-based [number], start time, and the start times of its beats (including the first). */
-data class BarMarker(
-    val number: Int,
-    val startMs: Long,
-    val beatStartsMs: List<Long>,
 )
 
 data class ArrangementTrack(
@@ -41,12 +34,11 @@ data class NoteBlock(
     val pitch: Int,
 )
 
-private const val MAX_BARS = 5_000
 private const val MIN_PITCH_SPAN = 12
 
 fun buildArrangement(file: MidiFile): Arrangement {
     val durationMs = file.totalDurationMs
-    val bars = buildBars(file, durationMs)
+    val bars = file.barGrid.bars
     val barStarts = bars.map { it.startMs }
 
     val tracks = file.tracks.filter { it.notes.isNotEmpty() }.map { track ->
@@ -70,32 +62,6 @@ fun buildArrangement(file: MidiFile): Arrangement {
         )
     }
     return Arrangement(durationMs, bars, tracks)
-}
-
-/** Converts a tick to milliseconds using the file's tempo map. */
-internal fun tickToMs(file: MidiFile, tick: Long): Long {
-    val tempo = file.tempoEvents.lastOrNull { it.tick <= tick }
-    val baseUs = tempo?.timeUs ?: 0L
-    val baseTick = tempo?.tick ?: 0L
-    val usPerQuarter = tempo?.usPerQuarter ?: 500_000L
-    return (baseUs + (tick - baseTick) * usPerQuarter / file.ticksPerQuarterNote) / 1000L
-}
-
-private fun buildBars(file: MidiFile, durationMs: Long): List<BarMarker> {
-    val ppq = file.ticksPerQuarterNote.coerceAtLeast(1)
-    val signatures = file.timeSignatureEvents.sortedBy { it.tick }
-    val bars = mutableListOf<BarMarker>()
-    var tick = 0L
-    while (bars.size < MAX_BARS) {
-        val startMs = tickToMs(file, tick)
-        if (startMs >= durationMs && bars.isNotEmpty()) break
-        val ts = signatures.lastOrNull { it.tick <= tick } ?: TimeSignatureEvent(0, 0, 4, 4)
-        val ticksPerBeat = (ppq * 4L / ts.denominator.coerceAtLeast(1)).coerceAtLeast(1L)
-        val beats = (0 until ts.numerator.coerceAtLeast(1)).map { tickToMs(file, tick + it * ticksPerBeat) }
-        bars += BarMarker(number = bars.size + 1, startMs = startMs, beatStartsMs = beats)
-        tick += ticksPerBeat * ts.numerator.coerceAtLeast(1)
-    }
-    return bars
 }
 
 /**

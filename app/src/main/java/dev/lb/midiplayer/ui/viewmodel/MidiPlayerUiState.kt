@@ -1,6 +1,7 @@
 package dev.lb.midiplayer.ui.viewmodel
 
 import dev.lb.midiplayer.audio.player.PlaybackState
+import dev.lb.midiplayer.midi.model.GridPosition
 
 data class MidiPlayerUiState(
     val songTitle: String = "No song loaded",
@@ -19,6 +20,9 @@ data class MidiPlayerUiState(
     val loopEnabled: Boolean = false,
     val loopStartMs: Long = 0L,
     val loopEndMs: Long = 0L,
+    /** Loop points on the bar/beat grid (null without a song). */
+    val loopStart: GridPosition? = null,
+    val loopEnd: GridPosition? = null,
     val tracks: List<TrackUiState> = emptyList(),
     val errorMessage: String? = null
 )

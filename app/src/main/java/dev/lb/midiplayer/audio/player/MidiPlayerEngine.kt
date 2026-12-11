@@ -1,6 +1,7 @@
 package dev.lb.midiplayer.audio.player
 
 import dev.lb.midiplayer.audio.synth.AudioSynthesizer
+import dev.lb.midiplayer.midi.model.BarBeat
 import dev.lb.midiplayer.midi.model.MidiEvent
 import dev.lb.midiplayer.midi.model.MidiFile
 import dev.lb.midiplayer.midi.model.TrackState
@@ -155,6 +156,44 @@ class MidiPlayerEngine(
             start = (end - MIN_LOOP_MS).coerceAtLeast(0L)
         }
         _loop.update { it.copy(startMs = start, endMs = end) }
+    }
+
+    /**
+     * Sets the loop range by musical position: from the start of [start] up to the start of [end]
+     * (exclusive, like DAW locators). An [end] bar past the last bar means the song end.
+     */
+    fun setLoopRange(start: BarBeat, end: BarBeat) {
+        val grid = _midiFile.value?.barGrid ?: return
+        setLoopRange(grid.timeOf(start), grid.timeOf(end))
+    }
+
+    /** Loops whole bars [firstBar] through [lastBar], both included (1-based). */
+    fun setLoopBars(firstBar: Int, lastBar: Int) {
+        setLoopRange(BarBeat(minOf(firstBar, lastBar).coerceAtLeast(1)), BarBeat(maxOf(firstBar, lastBar).coerceAtLeast(1) + 1))
+    }
+
+    /**
+     * Moves loop point A by whole [bars] and/or [beats], landing on bar/beat lines.
+     * If A reaches or passes B, B moves one beat after A.
+     */
+    fun nudgeLoopStart(bars: Int = 0, beats: Int = 0) {
+        val grid = _midiFile.value?.barGrid ?: return
+        val loop = _loop.value
+        val start = grid.stepBeats(grid.stepBars(loop.startMs, bars), beats)
+        val end = if (start >= loop.endMs) grid.stepBeats(start, 1) else loop.endMs
+        setLoopRange(start, end)
+    }
+
+    /**
+     * Moves loop point B by whole [bars] and/or [beats], landing on bar/beat lines.
+     * If B reaches or passes A, A moves one beat before B.
+     */
+    fun nudgeLoopEnd(bars: Int = 0, beats: Int = 0) {
+        val grid = _midiFile.value?.barGrid ?: return
+        val loop = _loop.value
+        val end = grid.stepBeats(grid.stepBars(loop.endMs, bars), beats)
+        val start = if (end <= loop.startMs) grid.stepBeats(end, -1) else loop.startMs
+        setLoopRange(start, end)
     }
 
     /** Sets loop point A at the current position (B moves later if needed). */

@@ -16,4 +16,16 @@ data class MidiFile(
 
     val initialTimeSignature: TimeSignatureEvent
         get() = timeSignatureEvents.firstOrNull() ?: TimeSignatureEvent(0, 0, 4, 4)
+
+    /** Bars and beats of the song, computed once on first use. */
+    val barGrid: BarGrid by lazy { BarGrid.from(this) }
+
+    /** Converts a tick to milliseconds using the tempo map. */
+    fun tickToMs(tick: Long): Long {
+        val tempo = tempoEvents.lastOrNull { it.tick <= tick }
+        val baseUs = tempo?.timeUs ?: 0L
+        val baseTick = tempo?.tick ?: 0L
+        val usPerQuarter = tempo?.usPerQuarter ?: 500_000L
+        return (baseUs + (tick - baseTick) * usPerQuarter / ticksPerQuarterNote.coerceAtLeast(1)) / 1000L
+    }
 }

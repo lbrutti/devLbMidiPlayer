@@ -10,10 +10,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -21,9 +26,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.lb.midiplayer.midi.model.GridPosition
 
 /** Semitone stepper (− / value / +). Tapping the value resets it to 0. */
 @Composable
@@ -71,6 +78,55 @@ fun SemitoneStepper(
             modifier = Modifier.size(36.dp)
         ) { Icon(Icons.Filled.Add, contentDescription = "$label up") }
     }
+}
+
+/**
+ * One loop point on the bar/beat grid: « bar ‹ beat  [bar.beat]  beat › bar »  plus its clock time.
+ * [onNudge] receives (bars, beats) to move by.
+ */
+@Composable
+fun LoopPointStepper(
+    label: String,
+    position: GridPosition?,
+    timeMs: Long,
+    onNudge: (bars: Int, beats: Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(20.dp))
+        StepButton(Icons.Filled.KeyboardDoubleArrowLeft, "$label back one bar", enabled) { onNudge(-1, 0) }
+        StepButton(Icons.Filled.ChevronLeft, "$label back one beat", enabled) { onNudge(0, -1) }
+        Text(
+            formatBarBeat(position),
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f)
+        )
+        StepButton(Icons.Filled.ChevronRight, "$label forward one beat", enabled) { onNudge(0, 1) }
+        StepButton(Icons.Filled.KeyboardDoubleArrowRight, "$label forward one bar", enabled) { onNudge(1, 0) }
+        Text(
+            formatTime(timeMs),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(44.dp)
+        )
+    }
+}
+
+@Composable
+private fun StepButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(36.dp)) {
+        Icon(icon, contentDescription = description)
+    }
+}
+
+/** "bar.beat", prefixed with "~" when the time lies between beats. */
+fun formatBarBeat(position: GridPosition?): String = when {
+    position == null -> "–"
+    position.onBeat -> position.barBeat.toString()
+    else -> "~${position.barBeat}"
 }
 
 /** Labeled slider row: label on the left, value text on the right. */

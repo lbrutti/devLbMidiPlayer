@@ -12,6 +12,7 @@ import dev.lb.midiplayer.audio.player.PlaybackState
 import dev.lb.midiplayer.audio.synth.FluidSynth
 import dev.lb.midiplayer.data.MidiRepository
 import dev.lb.midiplayer.data.SoundFontRepository
+import dev.lb.midiplayer.midi.model.BarBeat
 import dev.lb.midiplayer.midi.model.GmInstruments
 import dev.lb.midiplayer.midi.model.MidiFile
 import dev.lb.midiplayer.midi.model.TrackState
@@ -108,6 +109,8 @@ class PlayerViewModel(
             loopEnabled = loop.enabled,
             loopStartMs = loop.startMs,
             loopEndMs = loop.endMs,
+            loopStart = midiFile?.barGrid?.positionAt(loop.startMs),
+            loopEnd = midiFile?.barGrid?.positionAt(loop.endMs),
             tracks = trackUiStates,
             errorMessage = errorMessage
         )
@@ -204,6 +207,22 @@ class PlayerViewModel(
 
     fun setLoopRange(startMs: Long, endMs: Long) {
         engine.setLoopRange(startMs, endMs)
+    }
+
+    fun setLoopRange(start: BarBeat, end: BarBeat) {
+        engine.setLoopRange(start, end)
+    }
+
+    fun setLoopBars(firstBar: Int, lastBar: Int) {
+        engine.setLoopBars(firstBar, lastBar)
+    }
+
+    fun nudgeLoopStart(bars: Int = 0, beats: Int = 0) {
+        engine.nudgeLoopStart(bars, beats)
+    }
+
+    fun nudgeLoopEnd(bars: Int = 0, beats: Int = 0) {
+        engine.nudgeLoopEnd(bars, beats)
     }
 
     fun setLoopStartAtCurrent() {
