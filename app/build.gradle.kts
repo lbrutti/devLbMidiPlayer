@@ -52,6 +52,9 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared" // libfluidsynth and liboboe need libc++_shared.so
+                // NDK r27 links with 4 KB pages by default; align libmidisynth's LOAD segments to 16 KB
+                // so the app runs on 16 KB page devices (Play requirement for Android 15+ targets).
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
             }
         }
     }
